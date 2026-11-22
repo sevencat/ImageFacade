@@ -119,7 +119,7 @@ canvas.SavePng("frame.png");       // 直接编码，不需要中转缓冲
 
 这张画布**不参与逐帧渲染**（渲染用的是帧池里那块），只在保存时把画面搬进来一次。
 
-`SoftwareBackend` 的绘制 / 像素读写由 `ImageBackendBase` 直接转给核心光栅，和 `new ImageEngine()` 是同一份实现；编解码则挂在这个后端上。所以**画布自己就能存**，不必"核心光栅画、另一个引擎存"那样搬一次像素。编码时内部只从 `PixelBufferPool`（4 MiB 上限）租一次缓冲，960×720（2.7 MB）能命中复用。
+`SoftwareBackend` 的绘制 / 像素读写由 `DrawingBackendBase` 直接转给核心光栅，和 `new ImageEngine()` 是同一份实现；编解码则挂在这个后端上。所以**画布自己就能存**，不必"核心光栅画、另一个引擎存"那样搬一次像素。编码时内部只从 `PixelBufferPool`（4 MiB 上限）租一次缓冲，960×720（2.7 MB）能命中复用。
 
 **A′. 换成 SimdSkia 后端：连这一趟导入都能省**——`WriteableBitmap` 的内存本来就是 RGBA32（demo 里创建时就指定了 `Rgba8888`），
 `SimdSkiaBackend` 能直接接管它，不用先 `ImportPixels` 进画布：
@@ -248,7 +248,7 @@ ImageFacade 把这层差异收在 `IImageBackend` 后面：
 
 ## 安装
 
-十一个包都已发布到 [nuget.org](https://www.nuget.org/packages/Sevencat.ImageFacade)，当前版本 `0.6.0`。
+十一个包都已发布到 [nuget.org](https://www.nuget.org/packages/Sevencat.ImageFacade)。仓库内的统一基线已升到 `0.7.0`（**尚未推送**，等下次发版），nuget 上最新可安装的仍是 `0.6.0`。
 
 ```xml
 <!-- 核心包永远要引，再按需加一个后端 -->
@@ -260,7 +260,7 @@ ImageFacade 把这层差异收在 `IImageBackend` 后面：
 
 ### 版本与兼容
 
-**每个包独立发版**，不强制"十一个包同进同退"（`0.6.0` 是当前十一个包统一的基线，此前的软后端曾单独走 `0.1.x`）：
+**每个包独立发版**，不强制"十一个包同进同退"（`0.7.0` 是仓库内当前十一个包统一的基线，nuget 上已发布的是 `0.6.0`；此前的软后端曾单独走 `0.1.x`）：
 
 | 包 | 版本线 |
 |---|---|
@@ -273,7 +273,7 @@ ImageFacade 把这层差异收在 `IImageBackend` 后面：
 2. **核心前向兼容时，后端不用重发**：核心只做"加 API / 修 bug"的兼容改动时，把它升到更高的 `X.Y.Z+n`，现有后端包照常工作；只有核心做了不兼容改动（升主版本）才需要后端重新发版对齐。
 3. **只升后端也安全**：后端只用到核心的旧 API，升级某个后端不会连累核心。
 
-各包的实际版本以 nuget 页面为准；本文安装示例里的 `Version="0.6.0"` 是当前统一基线的取值。
+各包的实际版本以 nuget 页面为准；本文安装示例里的 `Version="0.6.0"` 是 nuget 上最新的已发布版本，仓库内基线已升到 `0.7.0`，等 `0.7.0` 推送后把示例里的版本号一并换掉即可。
 
 | 包 | 后端类 | 三方库 | 说明 |
 |---|---|---|---|
@@ -293,7 +293,7 @@ ImageFacade 把这层差异收在 `IImageBackend` 后面：
 
 `...SimdSkia` 与 `...Avalonia.SimdAIO` 同理互斥：两包链接**同一份源码**，类型全名都是 `ImageFacade.SimdSkia.SimdSkiaBackend`，只是依赖不同——前者引 `SimdSkia`（`SkiaSharp` 命名空间门面的便利包），后者引 `Sevencat.Avalonia.SimdAIO` 宿主。`Avalonia.SimdAio.dll` 是 ilrepack 合并包，`12.1.6.2` 起**内核与 `SkiaSharp` 兼容门面（原 `SimdSkia.Compatibility`）都在里面**，所以后者不需要（也不能再）引门面包，运行时不会有第二份 `SimdSkia.*`。这个合并包自己没写任何 NuGet 依赖，但它的模块初始化器（并入的 `Avalonia.Win32` 注册 COM 代理）在程序集首次加载时就要 `MicroCom.Runtime`；由于门面也进了同一个程序集，`new SimdSkiaBackend()` 就会立刻触发它，所以本包把 `MicroCom.Runtime` 0.11.6 声明成了直接依赖，裸控制台也能直接用。
 
-这两个包里还有第二个后端 `SoftwareBackend`（继承 `SimdSkiaBackend`，绘制 / 文字 / 缩放完全一样，只换编解码）：它不走门面的 `SKCodec`，而是走 `Sdcb.SimdCodecs` 的聚合门面 `ImageCodecs`——PNG / JPEG / BMP / GIF / WebP / TIFF / ICO / QOI / PNM 都能读写，比 `SKCodec` 那条路多出 TIFF / QOI / PNM（`SKCodec` 兼容层读写 PNG / JPEG / BMP / GIF / WebP / ICO 六种，编码这六种也都在能力表里）。**不需要注册**：聚合包自带全部内置编解码器，能力表在类型初始化时直接问 `ImageCodecs.IsDecodable` / `IsEncodable`，既不用像 `...SdcbSimdCodecs` 那样逐个 `RegisterCodec`，也不用操心引了哪几个格式包（`SimdSkia` 经 `SimdSkia.Imaging` 传递引用它，`...Avalonia.SimdAIO` 则是合并程序集里就含着全部 `Sdcb.SimdCodecs.*`）。两者类名相同，同时引用两个包时需要限定命名空间。
+这两个包里还有第二个后端 `SoftwareBackend`：它**不继承 `SimdSkiaBackend`**——绘制 / 文字 / 缩放直接用核心光栅（`DrawingBackendBase`，与 `...SdcbSimdCodecs` 的软后端同一份源码），只有编解码走 `Sdcb.SimdCodecs` 的聚合门面 `ImageCodecs`——PNG / JPEG / BMP / GIF / WebP / TIFF / ICO / QOI / PNM 都能读写，比 `SKCodec` 那条路多出 TIFF / QOI / PNM（`SKCodec` 兼容层读写 PNG / JPEG / BMP / GIF / WebP / ICO 六种，编码这六种也都在能力表里）。**不需要注册**：聚合包自带全部内置编解码器，能力表在类型初始化时直接问 `ImageCodecs.IsDecodable` / `IsEncodable`，既不用像 `...SdcbSimdCodecs` 那样逐个 `RegisterCodec`，也不用操心引了哪几个格式包（`SimdSkia` 经 `SimdSkia.Imaging` 传递引用它，`...Avalonia.SimdAIO` 则是合并程序集里就含着全部 `Sdcb.SimdCodecs.*`）。两者类名相同，同时引用两个包时需要限定命名空间。
 
 `...SdcbSimdCodecs` 与 `...SdcbSimdCodecsAio` 也是互斥的一对：类型全名同样是 `ImageFacade.SdcbSimdCodecs.SoftwareBackend`，绘制部分链接的是同一份源码（`DrawingBackendBase`），但**编解码路径不同**——前者只带抽象、要使用方 `RegisterCodec`；后者单写了一个后端，直接问 `Sdcb.SimdCodecs` 的聚合门面 `ImageCodecs`，**一行注册都不用写**（`ImageBackendBase` 这个注册表类型也不在 AIO 包里）。依赖也由此不同：`Sdcb.SimdCodecs` 聚合包与它带出的 14 个程序集（`Abstractions`、`Png`、`Jpeg`、`Jpeg.GainMap`、`Jpeg2000`、`Jbig2`、`Bmp`、`Gif`、`Ico`、`Webp`、`Tiff`、`Qoi`、`Pnm`、`Color.Icc`）由 ILRepack 合并进 `ImageFacade.SdcbSimdCodecsAio.dll`，所以这个包的 nuspec 只依赖核心：不用再引任何 `Sdcb.SimdCodecs.Xxx`，运行时也不会加载第二份同名类型（`using Sdcb.SimdCodecs.Png;` 这类命名空间直接来自 `ImageFacade.SdcbSimdCodecsAio.dll`）。合并只在 `Release` 构建执行（见工程内的 `ILRepack.targets`），`Debug` 构建保持原样、依赖照旧从 NuGet 还原。
 
@@ -488,8 +488,8 @@ toSave.Save("out.png");
 ```
 
 代价是两次全帧拷贝 + 两次遍历（导出一次、重建时直通→预乘一次）；偶尔保存无所谓，频繁保存请从一开始就用 `SoftwareBackend`。
-顺带一提，这条链路省不掉那一趟：`SoftwareBackend`（`ImageFacade.SdcbSimdCodecs` 的软后端）不支持接管外部缓冲，
-`wrap: true` 只在 SimdSkia 系列上生效（见 **[各后端支持情况](#wrap-true零拷贝接管外部缓冲)**）。
+顺带一提，这条链路省不掉那一趟：三个 `SoftwareBackend` 都走核心光栅、不支持接管外部缓冲，
+`wrap: true` 只在 `SimdSkiaBackend` 上生效（见 **[各后端支持情况](#wrap-true零拷贝接管外部缓冲)**）。
 
 ### 换成 Skia 也能存
 
@@ -683,11 +683,11 @@ frame.DrawText("fps 60", new PointF(108, 88), new TextStyle { Size = 20, Color =
 
 | 后端 | `wrap: true` | 原因 |
 |---|:---:|---|
-| `SimdSkiaBackend` / `SoftwareBackend`（SimdSkia 系列） | ✓ | 纯托管画布支持在**非预乘**位图上合成，`SKBitmap.InstallPixels` 把指针直接装成 `Unpremul` 位图，一个字节都不搬 |
+| `SimdSkiaBackend`（SimdSkia / Avalonia.SimdAIO 包） | ✓ | 纯托管画布支持在**非预乘**位图上合成，`SKBitmap.InstallPixels` 把指针直接装成 `Unpremul` 位图，一个字节都不搬 |
 | `SkiaBackend`（真 SkiaSharp） | ✗ | 原生 Skia 的绘制路径要求预乘，非预乘位图进去要么退化要么像素错，宁可拷一次 |
 | `ImageSharpBackend` | ✗ | 帧是 `Image<Rgba32>`，像素内存由 ImageSharp 持有，外部指针装不进去 |
 | `OpenCvBackend` | ✗ | 帧内部是 BGRA 的 `Mat`，与规范 RGBA32 差一个通道交换，必须逐行转 |
-| `SoftwareBackend`（`ImageFacade.SdcbSimdCodecs` 包里的软后端） | ✗ | 画布自己持有像素数组，没有"外部内存视图" |
+| `SoftwareBackend`（三个软后端：`...SdcbSimdCodecs`、`...SdcbSimdCodecsAio`，以及 `...SimdSkia` / `...Avalonia.SimdAIO` 里的那一个） | ✗ | 绘制走核心光栅，画布自己持有像素数组，没有"外部内存视图" |
 
 **代价对比**（1920×1080 RGBA、单核实测，单位 ms/次）
 
@@ -812,7 +812,7 @@ using Mat copy = image.CloneMat();                           // 深拷贝，改�
 >
 > `软后端` 列指 `ImageFacade.SdcbSimdCodecs` 里那个不带内置编解码的软后端，能力表跟着注册的格式包走，
 > 所以"按注册（Sdcb 格式包）"那一格取决于你 `RegisterCodec` 了哪些格式；
-> SimdSkia 包里的 `SoftwareBackend` 自带 `Sdcb.SimdCodecs` 聚合门面（PNG/JPEG/BMP/GIF/WebP/TIFF/ICO/QOI/PNM），不需要注册；
+> `ImageFacade.SimdSkia` / `...Avalonia.SimdAIO` 里的 `SoftwareBackend` 绘制走核心光栅（与上面那个软后端同一份 `DrawingBackendBase`，所以 `wrap: true` 不支持），编解码自带 `Sdcb.SimdCodecs` 聚合门面（PNG/JPEG/BMP/GIF/WebP/TIFF/ICO/QOI/PNM），不需要注册；
 > `ImageFacade.SdcbSimdCodecsAio` 里是另一个同名软后端：格式程序集被合并进 dll，编解码走聚合门面，**不需要注册**，解码 / 编码都覆盖 PNG/JPEG/BMP/GIF/WebP/TIFF/ICO/QOI/PNM。
 
 OpenCV 的 drawing 函数是**覆盖写像素**，没有混合模式——所以半透明绘制不能直接交给 `Fill/Draw/Line`。后端的做法是先把形状画到一块**和形状包围盒一样大的 8 位全 0 层**上（AA 边缘自然留下 0~255 的覆盖率），再按覆盖率把颜色逐像素混进目标；不透明形状仍直接画，不多付一分钱。这条路径和半透明文字共用同一套混合公式，所以四个后端的观感一致。代价是每个半透明形状一块包围盒大小的单通道缓冲，不是全图临时层。

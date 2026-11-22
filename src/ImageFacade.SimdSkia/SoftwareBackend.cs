@@ -1,4 +1,3 @@
-using System.Buffers;
 using System.Collections.Frozen;
 using ImageFacade.Backends;
 using Sdcb.SimdCodecs;
@@ -11,14 +10,14 @@ using SdcbPixelFormat = Sdcb.SimdCodecs.Abstractions.PixelFormat;
 namespace ImageFacade.SimdSkia;
 
 /// <summary>
-/// 纯软件后端：绘制 / 文字 / 缩放 / 像素转换全部继承 <see cref="SimdSkiaBackend"/>（SimdSkia 本身就是托管 SIMD 光栅），
-/// 只有编解码换成 <c>Sdcb.SimdCodecs</c> 的聚合门面 <see cref="ImageCodecs"/>。
+/// 纯软件后端：绘制 / 文字 / 缩放 / 像素全部继承 <see cref="DrawingBackendBase"/>（核心光栅），
+/// 编解码走 <c>Sdcb.SimdCodecs</c> 的聚合门面 <see cref="ImageCodecs"/>。
 /// </summary>
 /// <remarks>
 /// <para>
-/// 与 <see cref="SimdSkiaBackend"/> 的差别只在"能读写哪些格式"：后者走门面的 <c>SKCodec</c>
-/// （PNG / JPEG / BMP / GIF / WebP / ICO 解码，PNG / JPEG / WebP 编码），
-/// 这里走 <c>Sdcb.SimdCodecs</c> 的注册表——PNG / JPEG / BMP / GIF / WebP / TIFF / ICO / QOI / PNM 编解码。
+/// 与 <see cref="SimdSkiaBackend"/> 的差别有两处：绘制不依赖 SimdSkia 的渲染栈，直接用核心光栅；
+/// 编解码走聚合门面 <see cref="ImageCodecs"/>（PNG / JPEG / BMP / GIF / WebP / TIFF / ICO / QOI / PNM），
+/// 而后者的编解码走门面的 <c>SKCodec</c>（PNG / JPEG / BMP / GIF / WebP / ICO 解码，PNG / JPEG / WebP 编码）。
 /// 能力表不是抄常量，而是类型初始化时直接问 <see cref="ImageCodecs.IsDecodable"/> /
 /// <see cref="ImageCodecs.IsEncodable"/>，聚合包支持什么这里就跟着支持什么。
 /// </para>
@@ -33,7 +32,7 @@ namespace ImageFacade.SimdSkia;
 /// 本文件同时被 <c>ImageFacade.Avalonia.SimdAIO</c> 链接编译，改动要兼顾两个工程。
 /// </para>
 /// </remarks>
-public sealed class SoftwareBackend : SimdSkiaBackend
+public sealed class SoftwareBackend : DrawingBackendBase
 {
     /// <summary>门面枚举 ↔ 聚合包枚举的对照；没列在这里的格式（JPEG 2000 / JBIG2 等）门面没有对应成员。</summary>
     private static readonly (ImageFormat Facade, SdcbImageFormat Codec)[] s_formats =
@@ -56,6 +55,22 @@ public sealed class SoftwareBackend : SimdSkiaBackend
     /// <inheritdoc />
     /// <remarks>与 <c>ImageFacade.SdcbSimdCodecs</c> 的软后端同名，都是"编解码走 Sdcb.SimdCodecs"的那一个。</remarks>
     public override string Name => "software";
+
+    /// <inheritdoc />
+    public override Version Version => typeof(SoftwareBackend).Assembly.GetName().Version ?? new Version(0, 1, 0);
+
+    /// <inheritdoc />
+    public override BackendCapabilities Capabilities =>
+        BackendCapabilities.Resize
+        | BackendCapabilities.DrawShapes
+        | BackendCapabilities.DrawPoints
+        | BackendCapabilities.DrawText
+        | BackendCapabilities.DrawTextUnicode
+        | BackendCapabilities.AlphaBlending
+        | BackendCapabilities.Dash
+        | BackendCapabilities.ExifOrientation
+        | BackendCapabilities.LossyEncode
+        | BackendCapabilities.AotCompatible;
 
     /// <inheritdoc />
     public override IReadOnlySet<ImageFormat> SupportedDecodeFormats => s_decodeFormats;
@@ -83,7 +98,7 @@ public sealed class SoftwareBackend : SimdSkiaBackend
 
         int stride = checked(width * 4);
         int length = checked(stride * height);
-        byte[] buffer = ArrayPool<byte>.Shared.Rent(length);
+        byte[] buffer = PixelBufferPool.Shared.Rent(length);
         try
         {
             Span<byte> pixels = buffer.AsSpan(0, length);
@@ -98,7 +113,7 @@ public sealed class SoftwareBackend : SimdSkiaBackend
         }
         finally
         {
-            ArrayPool<byte>.Shared.Return(buffer);
+            PixelBufferPool.Shared.Return(buffer);
         }
     }
 
@@ -115,11 +130,13 @@ public sealed class SoftwareBackend : SimdSkiaBackend
         int width = frame.Width;
         int height = frame.Height;
         int stride = checked(width * 4);
-        byte[] buffer = ArrayPool<byte>.Shared.Rent(checked(stride * height));
+        byte[] buffer = PixelBufferPool.Shared.Rent(checked(stride * height));
         try
         {
             Span<byte> straight = buffer.AsSpan(0, stride * height);
-            if (!TryCopyPixels(frame, straight, stride))
+
+            // 门面查过 alpha 且确定全不透明时，把提示带下来，省掉对齐像素时的那次全图探测
+            if (!TryCopyPixels(frame, straight, stride, request.AssumeOpaque))
             {
                 throw new ImageBackendException(Name, "导出像素失败，无法编码。");
             }
@@ -146,7 +163,7 @@ public sealed class SoftwareBackend : SimdSkiaBackend
         }
         finally
         {
-            ArrayPool<byte>.Shared.Return(buffer);
+            PixelBufferPool.Shared.Return(buffer);
         }
     }
 
@@ -159,6 +176,21 @@ public sealed class SoftwareBackend : SimdSkiaBackend
         ImageFormat.WebP => new WebpLossyEncodeOptions { Quality = request.Quality },
         _ => null,
     };
+
+    private IFrame Import(ReadOnlySpan<byte> pixels, int width, int height)
+    {
+        IFrame frame = Create(width, height, background: null);
+        try
+        {
+            ImportPixels(frame, pixels, width * 4);
+            return frame;
+        }
+        catch
+        {
+            frame.Dispose();
+            throw;
+        }
+    }
 
     private static IReadOnlySet<ImageFormat> BuildFormats(Func<SdcbImageFormat, bool> supported)
     {
