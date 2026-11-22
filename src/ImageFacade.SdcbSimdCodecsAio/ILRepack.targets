@@ -1,0 +1,55 @@
+<Project>
+
+  <!-- 本文件存在时，ILRepack.Lib.MSBuild.Task 包自带的默认 target（把 $(OutputPath)*.dll 全部合并）
+       不会再执行，合并范围完全由下面这段决定。 -->
+
+  <!-- 刻意不叫 ILRepack：包自带的同名 target 定义在本文件之后，会覆盖掉先定义的那个 -->
+  <Target Name="MergeAioAssemblies" AfterTargets="Build" Condition="'$(Configuration)' == 'Release'">
+
+    <!-- 只合并 Sdcb.SimdCodecs 全家（聚合包 + 13 个格式包 + Abstractions）；
+         核心 ImageFacade.dll 必须留作外部依赖，否则每个后端包都会带一份核心。 -->
+    <ItemGroup>
+      <!-- 先落成 item 再按 %(Filename) 批量筛：通配 Include 与 %() 条件写在同一句里时元数据还没展开，会筛出空集 -->
+      <AioMergeCandidate Include="$(TargetDir)*.dll" />
+      <AioMergeInput Include="@(AioMergeCandidate)"
+                     Condition="$([System.String]::Copy('%(Filename)').StartsWith('Sdcb.SimdCodecs'))" />
+    </ItemGroup>
+
+    <Error Condition="'@(AioMergeInput)' == ''"
+           Text="ILRepack：$(TargetDir) 下没有找到任何 Sdcb.SimdCodecs.*.dll，请检查 CopyLocalLockFileAssemblies 与 restore 结果。" />
+
+    <Message Importance="high"
+             Text="ILRepack：把 @(AioMergeInput->'%(Filename)', ', ') 合并进 $(TargetFileName)" />
+
+    <MakeDir Directories="$(TargetDir)ilrepack" />
+
+    <!-- 输出先落到子目录：ILRepack 不允许把结果直接写回正在作为输入读取的主程序集 -->
+    <ILRepack Parallel="true"
+              DebugInfo="true"
+              AllowDuplicateResources="false"
+              TargetKind="SameAsPrimaryAssembly"
+              InputAssemblies="$(TargetPath);@(AioMergeInput)"
+              LibraryPath="$(TargetDir)"
+              OutputFile="$(TargetDir)ilrepack\$(TargetFileName)" />
+
+    <Copy SourceFiles="$(TargetDir)ilrepack\$(TargetFileName)"
+          DestinationFiles="$(TargetPath)"
+          OverwriteReadOnlyFiles="true" />
+
+    <ItemGroup>
+      <AioMergedSymbols Include="$(TargetDir)ilrepack\$(TargetName).pdb" Condition="Exists('$(TargetDir)ilrepack\$(TargetName).pdb')" />
+    </ItemGroup>
+
+    <Copy SourceFiles="@(AioMergedSymbols)"
+          DestinationFiles="@(AioMergedSymbols->'$(TargetDir)%(Filename)%(Extension)')"
+          OverwriteReadOnlyFiles="true"
+          Condition="'@(AioMergedSymbols)' != ''" />
+
+    <!-- 合并后的 dll 就是 $(TargetPath)，其余被合并的 dll 从输出目录清掉，
+         避免有人直接拿 bin 目录运行时又加载到第二份同名类型。 -->
+    <Delete Files="$(TargetDir)ilrepack\$(TargetFileName);@(AioMergedSymbols);@(AioMergeInput)" />
+    <RemoveDir Directories="$(TargetDir)ilrepack" />
+
+  </Target>
+
+</Project>

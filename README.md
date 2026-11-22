@@ -248,7 +248,7 @@ ImageFacade 把这层差异收在 `IImageBackend` 后面：
 
 ## 安装
 
-十个包都已发布到 [nuget.org](https://www.nuget.org/packages/Sevencat.ImageFacade)，当前版本 `0.6.0`。
+十一个包都已发布到 [nuget.org](https://www.nuget.org/packages/Sevencat.ImageFacade)，当前版本 `0.6.0`。
 
 ```xml
 <!-- 核心包永远要引，再按需加一个后端 -->
@@ -260,12 +260,12 @@ ImageFacade 把这层差异收在 `IImageBackend` 后面：
 
 ### 版本与兼容
 
-**每个包独立发版**，不强制"十个包同进同退"（`0.6.0` 是当前十个包统一的基线，此前的软后端曾单独走 `0.1.x`）：
+**每个包独立发版**，不强制"十一个包同进同退"（`0.6.0` 是当前十一个包统一的基线，此前的软后端曾单独走 `0.1.x`）：
 
 | 包 | 版本线 |
 |---|---|
 | `Sevencat.ImageFacade`（核心） | 独立；**patch / minor 只做加法**，不破坏已发布的公开 API |
-| 各后端（SkiaSharp / SimdSkia / Avalonia.SimdAIO / Avalonia.Win64Aio / ImageSharp / ImageSharp2 / OpenCvSharp / OpenCvSharp5 / SdcbSimdCodecs） | 各自独立，可以只升其中一个 |
+| 各后端（SkiaSharp / SimdSkia / Avalonia.SimdAIO / Avalonia.Win64Aio / ImageSharp / ImageSharp2 / OpenCvSharp / OpenCvSharp5 / SdcbSimdCodecs / SdcbSimdCodecsAio） | 各自独立，可以只升其中一个 |
 
 三条约定：
 
@@ -279,6 +279,7 @@ ImageFacade 把这层差异收在 `IImageBackend` 后面：
 |---|---|---|---|
 | [`Sevencat.ImageFacade`](https://www.nuget.org/packages/Sevencat.ImageFacade) | — | 无 | 核心：契约 + 路由 + 排版 + 内置字体 + Pipeline |
 | [`Sevencat.ImageFacade.SdcbSimdCodecs`](https://www.nuget.org/packages/Sevencat.ImageFacade.SdcbSimdCodecs) | `SoftwareBackend` | `Sdcb.SimdCodecs.Abstractions` 2.0 | 纯托管，无原生依赖，**仅 `net10.0`**；编解码按需接入，见下 |
+| [`Sevencat.ImageFacade.SdcbSimdCodecsAio`](https://www.nuget.org/packages/Sevencat.ImageFacade.SdcbSimdCodecsAio) | `SoftwareBackend` | 无（ILRepack 把 `Sdcb.SimdCodecs` 聚合包及全部格式程序集合并进本 dll） | 绘制部分与上一行同一份源码；**仅 `net10.0`**；装一个包就带齐 PNG/JPEG/BMP/GIF/WebP/TIFF/ICO/QOI/PNM 编解码器，**不需要 `RegisterCodec`**，两者二选一 |
 | [`Sevencat.ImageFacade.SkiaSharp`](https://www.nuget.org/packages/Sevencat.ImageFacade.SkiaSharp) | `SkiaBackend` | `SkiaSharp` 3.119.1 | 编译目标 3.x，**可提升到 4.x**（4.x 兼容 3.x） |
 | [`Sevencat.ImageFacade.SimdSkia`](https://www.nuget.org/packages/Sevencat.ImageFacade.SimdSkia) | `SimdSkiaBackend` / `SoftwareBackend` | `SimdSkia` 0.1.12 | 纯托管的 SkiaSharp **源码兼容**子集，无原生库，**仅 `net10.0`**；与真 SkiaSharp 程序集不能共存 |
 | [`Sevencat.ImageFacade.Avalonia.SimdAIO`](https://www.nuget.org/packages/Sevencat.ImageFacade.Avalonia.SimdAIO) | `SimdSkiaBackend` / `SoftwareBackend` | `Sevencat.Avalonia.SimdAIO` 12.1.6.2（内含 SimdSkia 内核 + `SkiaSharp` 兼容门面） | 给 Avalonia + SimdAIO 宿主的同一份后端；**仅 `net10.0`**，与上一行的包二选一 |
@@ -294,6 +295,8 @@ ImageFacade 把这层差异收在 `IImageBackend` 后面：
 
 这两个包里还有第二个后端 `SoftwareBackend`（继承 `SimdSkiaBackend`，绘制 / 文字 / 缩放完全一样，只换编解码）：它不走门面的 `SKCodec`，而是走 `Sdcb.SimdCodecs` 的聚合门面 `ImageCodecs`——PNG / JPEG / BMP / GIF / WebP / TIFF / ICO / QOI / PNM 都能读写，比 `SKCodec` 那条路多出 TIFF / QOI / PNM（`SKCodec` 兼容层读写 PNG / JPEG / BMP / GIF / WebP / ICO 六种，编码这六种也都在能力表里）。**不需要注册**：聚合包自带全部内置编解码器，能力表在类型初始化时直接问 `ImageCodecs.IsDecodable` / `IsEncodable`，既不用像 `...SdcbSimdCodecs` 那样逐个 `RegisterCodec`，也不用操心引了哪几个格式包（`SimdSkia` 经 `SimdSkia.Imaging` 传递引用它，`...Avalonia.SimdAIO` 则是合并程序集里就含着全部 `Sdcb.SimdCodecs.*`）。两者类名相同，同时引用两个包时需要限定命名空间。
 
+`...SdcbSimdCodecs` 与 `...SdcbSimdCodecsAio` 也是互斥的一对：类型全名同样是 `ImageFacade.SdcbSimdCodecs.SoftwareBackend`，绘制部分链接的是同一份源码（`DrawingBackendBase`），但**编解码路径不同**——前者只带抽象、要使用方 `RegisterCodec`；后者单写了一个后端，直接问 `Sdcb.SimdCodecs` 的聚合门面 `ImageCodecs`，**一行注册都不用写**（`ImageBackendBase` 这个注册表类型也不在 AIO 包里）。依赖也由此不同：`Sdcb.SimdCodecs` 聚合包与它带出的 14 个程序集（`Abstractions`、`Png`、`Jpeg`、`Jpeg.GainMap`、`Jpeg2000`、`Jbig2`、`Bmp`、`Gif`、`Ico`、`Webp`、`Tiff`、`Qoi`、`Pnm`、`Color.Icc`）由 ILRepack 合并进 `ImageFacade.SdcbSimdCodecsAio.dll`，所以这个包的 nuspec 只依赖核心：不用再引任何 `Sdcb.SimdCodecs.Xxx`，运行时也不会加载第二份同名类型（`using Sdcb.SimdCodecs.Png;` 这类命名空间直接来自 `ImageFacade.SdcbSimdCodecsAio.dll`）。合并只在 `Release` 构建执行（见工程内的 `ILRepack.targets`），`Debug` 构建保持原样、依赖照旧从 NuGet 还原。
+
 `...SkiaSharp` 与 `...Avalonia.Win64Aio` 也是互斥的一对：后者链接的正是前者的源码，类型全名同样是 `ImageFacade.SkiaSharp.SkiaBackend`。区别只在依赖——`Sevencat.Avalonia.Win64Aio` 这个包已经把 `Avalonia.Skia` + **真 `SkiaSharp`** + `HarfBuzzSharp` 合并进 `Avalonia.Win64Aio.dll`，原生 `libSkiaSharp.dll` / `libHarfBuzzSharp.dll` 也在包里（仅 win-x64），所以**不要再引 `SkiaSharp` 包**，否则会多出一份同名 `SK*` 类型。另外这个合并包自己没写任何 NuGet 依赖，但它的模块初始化器（`Avalonia.Win32` 注册 COM 代理）在程序集首次加载时就要 `MicroCom.Runtime`，所以本包把 `MicroCom.Runtime` 0.11.6 声明成了直接依赖——否则裸控制台里 `new SkiaBackend()` 就会抛 `TypeInitializationException`。
 
 原生库按 RID 由应用侧引用，适配包不钉死 RID：
@@ -308,6 +311,8 @@ ImageFacade 把这层差异收在 `IImageBackend` 后面：
 ### 软后端：编解码按需接入
 
 `Sevencat.ImageFacade.SdcbSimdCodecs` **不内置任何编解码器**——它只带 `Sdcb.SimdCodecs.Abstractions`（编解码抽象）和自绘渲染层。要读写什么格式，就引哪几个 `Sdcb.SimdCodecs.Xxx` 包，然后在启动时注册一次。
+
+> 不想逐个引格式包、也不想写注册代码就用 `Sevencat.ImageFacade.SdcbSimdCodecsAio`：绘制与这一节完全一样，编解码换成聚合门面——它的 `SoftwareBackend` 直接问 `ImageCodecs.IsDecodable` / `IsEncodable` 得到能力表，**一行 `RegisterCodec` 都不用写**，PNG/JPEG/BMP/GIF/WebP/TIFF/ICO/QOI/PNM 开箱可用（`Sdcb.SimdCodecs` 聚合包的全部程序集已经合进它的 dll）。
 
 这样设计是因为格式是可选项：只存 PNG 的服务不该把 WebP / TIFF / JPEG 2000 的代码一起扛进包和内存。注册表是**进程级静态**的，启动时填一次，之后所有 `SoftwareBackend` 实例共享。
 
@@ -807,7 +812,8 @@ using Mat copy = image.CloneMat();                           // 深拷贝，改�
 >
 > `软后端` 列指 `ImageFacade.SdcbSimdCodecs` 里那个不带内置编解码的软后端，能力表跟着注册的格式包走，
 > 所以"按注册（Sdcb 格式包）"那一格取决于你 `RegisterCodec` 了哪些格式；
-> SimdSkia 包里的 `SoftwareBackend` 自带 `Sdcb.SimdCodecs` 聚合门面（PNG/JPEG/BMP/GIF/WebP/TIFF/ICO/QOI/PNM），不需要注册。
+> SimdSkia 包里的 `SoftwareBackend` 自带 `Sdcb.SimdCodecs` 聚合门面（PNG/JPEG/BMP/GIF/WebP/TIFF/ICO/QOI/PNM），不需要注册；
+> `ImageFacade.SdcbSimdCodecsAio` 里是另一个同名软后端：格式程序集被合并进 dll，编解码走聚合门面，**不需要注册**，解码 / 编码都覆盖 PNG/JPEG/BMP/GIF/WebP/TIFF/ICO/QOI/PNM。
 
 OpenCV 的 drawing 函数是**覆盖写像素**，没有混合模式——所以半透明绘制不能直接交给 `Fill/Draw/Line`。后端的做法是先把形状画到一块**和形状包围盒一样大的 8 位全 0 层**上（AA 边缘自然留下 0~255 的覆盖率），再按覆盖率把颜色逐像素混进目标；不透明形状仍直接画，不多付一分钱。这条路径和半透明文字共用同一套混合公式，所以四个后端的观感一致。代价是每个半透明形状一块包围盒大小的单通道缓冲，不是全图临时层。
 

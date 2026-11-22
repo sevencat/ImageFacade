@@ -17,9 +17,15 @@
     <!-- 包名统一加 Sevencat. 前缀；工程名 = 包名主干 -->
     <PackageId>Sevencat.$(MSBuildProjectName)</PackageId>
 
-    <!-- 打包策略：本仓库的 src 工程发布到 NuGet（10 个包，同版本号）；
+    <!-- 打包策略：本仓库的 src 工程发布到 NuGet（11 个包，同版本号）；
          tests/samples/benchmarks 各自设 IsPackable=false。
-         第三方库一律 PackageReference，不打包、不转发其二进制或源码（misc §B）。 -->
+         第三方库一律 PackageReference，不打包、不转发其二进制或源码（misc §B）；
+         唯一例外是 ImageFacade.SdcbSimdCodecsAio——它用 ILRepack 把 MIT 许可的
+         Sdcb.SimdCodecs 全家合并进自己的 dll，目标是"装一个包就带齐编解码器"。 -->
+    <!-- NuGet 页面右侧的"源代码仓库"与"项目网站"链接都指向 GitHub -->
+    <RepositoryUrl>https://github.com/sevencat/ImageFacade</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageProjectUrl>https://github.com/sevencat/ImageFacade</PackageProjectUrl>
     <Authors>ImageFacade contributors</Authors>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
     <PackageTags>image;drawing;canvas;skiasharp;opencv;imagesharp;text;resize;yolo</PackageTags>

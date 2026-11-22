@@ -1,0 +1,45 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- 独立版本线：后端包各自发版，不跟随核心（见 README「版本与兼容」） -->
+    <Version>0.6.0</Version>
+    <!-- Sdcb.SimdCodecs 2.0.0 只提供 net10.0 资产 -->
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>ImageFacade.SdcbSimdCodecsAio</AssemblyName>
+    <!-- 后端类型与 ImageFacade.SdcbSimdCodecs 同名同命名空间（两包互斥，见 README），
+         绘制基类 DrawingBackendBase 链接它的源码 -->
+    <RootNamespace>ImageFacade.SdcbSimdCodecs</RootNamespace>
+    <Description>ImageFacade 的纯托管后端「一体化」版：绘制 / 文字 / 缩放沿用 ImageFacade.SdcbSimdCodecs 的自绘渲染（同一份源码），编解码改走 Sdcb.SimdCodecs 的聚合门面并用 ILRepack 把聚合包及其全部格式程序集合并进本 dll——装一个包就能读写 PNG/JPEG/BMP/GIF/WebP/TIFF/ICO/QOI/PNM，**不需要 RegisterCodec**，也不用再逐个引格式包，且无原生依赖、AOT 友好。</Description>
+    <IsAotCompatible>true</IsAotCompatible>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- CA2255：模块初始化器是刻意选择的"引用即注册回退"机制（与 ImageFacade.SdcbSimdCodecs 一致） -->
+    <NoWarn>$(NoWarn);CA2255</NoWarn>
+    <!-- ILRepack 从 $(TargetDir) 取待合并程序集，所以依赖 dll 必须复制到输出目录（类库默认不复制） -->
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\ImageFacade\ImageFacade.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 只用于编译与 ILRepack 取材：合并之后这些类型就在本程序集里，
+         若再写进 nuspec 依赖，使用方会同时拿到两份同名类型。 -->
+    <PackageReference Include="Sdcb.SimdCodecs" PrivateAssets="all" />
+    <PackageReference Include="ILRepack.Lib.MSBuild.Task">
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 绘制基类只有一份：放在 ImageFacade.SdcbSimdCodecs 工程下，本工程链接编译。
+         两个文件刻意排除：
+         - SoftwareBackend.cs  → 本工程单写一个走聚合门面的后端（不需要注册）
+         - Defaults/ImageBackendBase.cs → 那是"进程级 codec 注册表"，AIO 版用不上，暴露出去只会误导 -->
+    <Compile Include="..\ImageFacade.SdcbSimdCodecs\**\*.cs"
+             Exclude="..\ImageFacade.SdcbSimdCodecs\bin\**;..\ImageFacade.SdcbSimdCodecs\obj\**;..\ImageFacade.SdcbSimdCodecs\SoftwareBackend.cs;..\ImageFacade.SdcbSimdCodecs\Defaults\ImageBackendBase.cs"
+             Link="Shared\%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+
+</Project>

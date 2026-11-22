@@ -2,7 +2,6 @@ using System.Buffers;
 using System.Collections.Concurrent;
 using System.Collections.Frozen;
 using ImageFacade.Backends;
-using ImageFacade.Rendering;
 using Sdcb.SimdCodecs.Abstractions;
 using SdcbImageFormat = Sdcb.SimdCodecs.Abstractions.ImageFormat;
 using SdcbImageMetadata = Sdcb.SimdCodecs.Abstractions.ImageMetadata;
@@ -17,8 +16,8 @@ namespace ImageFacade.Backends;
 /// </summary>
 /// <remarks>
 /// <para>
-/// 所有后端共用的编解码语义都在这里，派生类只需要给出"帧"（<see cref="Create"/>）、
-/// 像素读写（<see cref="TryCopyPixels(IFrame, Span{byte}, int)"/> / <see cref="ImportPixels"/>）与绘制能力（默认全部不支持）。
+/// 所有后端共用的编解码语义都在这里，绘制 / 像素 / Resize 的默认实现来自 <see cref="DrawingBackendBase"/>，
+/// 派生类只需要决定编解码策略（本类就是"进程级注册表"这一种）。
 /// </para>
 /// <para>
 /// 本程序集<b>不自带任何编解码器</b>：使用方按需引一个 <c>Sdcb.SimdCodecs.Xxx</c> 包
@@ -28,14 +27,11 @@ namespace ImageFacade.Backends;
 /// 调用时抛 <see cref="FeatureNotSupportedException"/>。
 /// </para>
 /// </remarks>
-public abstract class ImageBackendBase : IImageBackend
+public abstract class ImageBackendBase : DrawingBackendBase
 {
     private static readonly ConcurrentDictionary<ImageFormat, ImageDecoderRegistration> s_decoders = new();
     private static readonly ConcurrentDictionary<ImageFormat, EncoderEntry> s_encoders = new();
     private static readonly object s_sync = new();
-
-    /// <summary>绘制 / 像素读写的默认实现（核心光栅）；派生类可逐个覆盖。</summary>
-    private readonly RasterBackend _raster = new();
 
     private static IReadOnlySet<ImageFormat> s_decodeFormats = FrozenSet<ImageFormat>.Empty;
     private static IReadOnlySet<ImageFormat> s_encodeFormats = FrozenSet<ImageFormat>.Empty;
@@ -94,94 +90,13 @@ public abstract class ImageBackendBase : IImageBackend
         RefreshFormats();
     }
 
-    public abstract string Name { get; }
+    public override IReadOnlySet<ImageFormat> SupportedDecodeFormats => s_decodeFormats;
 
-    public abstract Version Version { get; }
+    public override IReadOnlySet<ImageFormat> SupportedEncodeFormats => s_encodeFormats;
 
-    public abstract BackendCapabilities Capabilities { get; }
+    // ---- 编解码：进程级注册表（使用方按需接入 Sdcb.SimdCodecs.Xxx 格式包）----
 
-    public virtual IReadOnlySet<ImageFormat> SupportedDecodeFormats => s_decodeFormats;
-
-    public virtual IReadOnlySet<ImageFormat> SupportedEncodeFormats => s_encodeFormats;
-
-    // ---- 绘制 / 像素：默认转发给核心光栅 ----
-
-    public virtual IFrame Create(int width, int height, Rgba32? background)
-        => _raster.Create(width, height, background);
-
-    public virtual IFrame Clone(IFrame frame) => _raster.Clone(frame);
-
-    public virtual void Clear(IFrame frame, Rgba32 color) => _raster.Clear(frame, color);
-
-    public virtual bool TryGetPixel(IFrame frame, int x, int y, out Rgba32 color)
-        => _raster.TryGetPixel(frame, x, y, out color);
-
-    public virtual bool TryCopyPixels(IFrame frame, Span<byte> destination, int destinationStride)
-        => _raster.TryCopyPixels(frame, destination, destinationStride);
-
-    /// <summary>
-    /// 带 alpha 提示的导出：<paramref name="assumeOpaque"/> 为 <c>true</c> 时调用方**保证**整图 alpha 全是 255。
-    /// </summary>
-    /// <remarks>
-    /// 默认实现直接忽略这个提示（多一次探测，结果一定正确）；能省掉"顺手判一下有没有透明"的实现
-    /// 才覆盖它（软后端会把提示转给 <c>Canvas.CopyToStraight</c>，省掉那次全图扫描）。
-    /// 提示只有 <see cref="EncodeRequest.AssumeOpaque"/> 一个来源，其他地方一律传 <c>null</c>。
-    /// </remarks>
-    public virtual bool TryCopyPixels(IFrame frame, Span<byte> destination, int destinationStride, bool? assumeOpaque)
-        => _raster.TryCopyPixels(frame, destination, destinationStride, assumeOpaque);
-
-    public virtual void ImportPixels(IFrame frame, ReadOnlySpan<byte> source, int sourceStride)
-        => _raster.ImportPixels(frame, source, sourceStride);
-
-    // ---- 默认不支持，按需覆盖 ----
-
-    /// <summary>
-    /// 默认转发核心光栅：直接看自己帧内存判断有没有透明，省掉门面那次导出。
-    /// 用自定义帧类型（覆盖了 <see cref="Create"/>）的派生类必须一并覆盖它。
-    /// </summary>
-    public virtual bool TryGetTransparency(IFrame frame, out bool hasTransparency)
-        => _raster.TryGetTransparency(frame, out hasTransparency);
-
-    public virtual bool TryWrapPixels(IntPtr pixels, int width, int height, int stride, bool ownsMemory, out IFrame frame)
-        => _raster.TryWrapPixels(pixels, width, height, stride, ownsMemory, out frame);
-
-    public virtual bool TryResize(IFrame frame, in ResizeRequest request, out IFrame result)
-        => _raster.TryResize(frame, in request, out result);
-
-    public virtual bool TryDrawFrame(IFrame destination, IFrame source, PointF offset)
-        => _raster.TryDrawFrame(destination, source, offset);
-
-    public virtual bool TryDrawPoint(IFrame frame, in PointSpec spec) => _raster.TryDrawPoint(frame, in spec);
-
-    public virtual bool TryDrawLine(IFrame frame, in LineSpec spec) => _raster.TryDrawLine(frame, in spec);
-
-    public virtual bool TryDrawPolyline(IFrame frame, in PolylineSpec spec) => _raster.TryDrawPolyline(frame, in spec);
-
-    public virtual bool TryDrawRectangle(IFrame frame, in StrokedRectSpec spec) => _raster.TryDrawRectangle(frame, in spec);
-
-    public virtual bool TryFillRectangle(IFrame frame, in FilledRectSpec spec) => _raster.TryFillRectangle(frame, in spec);
-
-    public virtual bool TryDrawEllipse(IFrame frame, in StrokedEllipseSpec spec) => _raster.TryDrawEllipse(frame, in spec);
-
-    public virtual bool TryFillEllipse(IFrame frame, in FilledEllipseSpec spec) => _raster.TryFillEllipse(frame, in spec);
-
-    public virtual bool TryFillPolygon(IFrame frame, in PolygonSpec spec) => _raster.TryFillPolygon(frame, in spec);
-
-    public virtual bool TryDrawText(IFrame frame, in TextSpec spec) => _raster.TryDrawText(frame, in spec);
-
-    public virtual bool TryMeasureText(IFrame frame, in TextSpec spec, out TextMetrics metrics)
-        => _raster.TryMeasureText(frame, in spec, out metrics);
-
-    /// <summary>切片版：直接转发，不再 <c>new string(...)</c>。</summary>
-    public virtual bool TryMeasureText(IFrame frame, ReadOnlySpan<char> text, in TextStyle style, out TextMetrics metrics)
-        => _raster.TryMeasureText(frame, text, in style, out metrics);
-
-    public virtual bool TryAcquirePixels(IFrame frame, out PixelLease lease)
-        => _raster.TryAcquirePixels(frame, out lease);
-
-    // ---- 编解码 ----
-
-    public IFrame Decode(ReadOnlySpan<byte> data, in DecodeRequest request, out ImageMetadata metadata)
+    public override IFrame Decode(ReadOnlySpan<byte> data, in DecodeRequest request, out ImageMetadata metadata)
     {
         ImageDecoderRegistration codec = FindDecoder(data)
             ?? throw new FeatureNotSupportedException("Decode", Name);
@@ -232,7 +147,7 @@ public abstract class ImageBackendBase : IImageBackend
         }
     }
 
-    public void Encode(IFrame frame, Stream destination, in EncodeRequest request)
+    public override void Encode(IFrame frame, Stream destination, in EncodeRequest request)
     {
         ArgumentNullException.ThrowIfNull(destination);
 
@@ -351,8 +266,6 @@ public abstract class ImageBackendBase : IImageBackend
         SdcbImageFormat.Pnm => ImageFormat.Pnm,
         _ => ImageFormat.Unknown,
     };
-
-    public virtual void Dispose() => _raster.Dispose();
 
     private readonly record struct EncoderEntry(
         ImageEncoderRegistration Registration,

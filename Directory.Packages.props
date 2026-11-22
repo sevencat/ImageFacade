@@ -4,6 +4,8 @@
     <!-- 中心版本只放"当前主版本"；老/新主版本适配工程用 VersionOverride（见 plan §6.5）。 -->
   </PropertyGroup>
   <ItemGroup>
+    <!-- 构建期工具：ImageFacade.SdcbSimdCodecsAio 用它在 Release 构建后把 Sdcb.SimdCodecs 全家合并进 dll -->
+    <PackageVersion Include="ILRepack.Lib.MSBuild.Task" Version="2.0.48" />
     <!-- 核心/软后端：Sdcb.SimdCodecs 2.0 拆成 Abstractions + 按格式 codec 包 -->
     <PackageVersion Include="Sdcb.SimdCodecs" Version="2.0.0" />
     <PackageVersion Include="Sdcb.SimdCodecs.Abstractions" Version="2.0.0" />

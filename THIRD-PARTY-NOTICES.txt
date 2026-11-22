@@ -60,9 +60,10 @@ SixLabors.ImageSharp.Drawing
   2.1.3 / 1.0.0                          Six Labors Split      见下方第三节
 SixLabors.Fonts（传递引用）               Six Labors Split      见下方第三节
 Sdcb.SimdCodecs 2.0.0                    MIT                   ImageFacade.SdcbSimdCodecs
-Sdcb.SimdCodecs.Abstractions 2.0.0       MIT                   同上
-Sdcb.SimdCodecs.Png / .Jpeg / .Bmp       MIT                   同上
-  2.0.0
+Sdcb.SimdCodecs.Abstractions / .Png /    MIT                   同上
+  .Jpeg / .Jpeg.GainMap / .Jpeg2000 /                          ImageFacade.SdcbSimdCodecsAio
+  .Jbig2 / .Bmp / .Gif / .Ico / .Webp /                        （ILRepack 合并进同一 dll）
+  .Tiff / .Qoi / .Pnm / .Color.Icc 2.0.0
 
 以上版本号与 Directory.Packages.props 保持一致；升级依赖时须同步本表。
 
