@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Collections.Concurrent;
 using System.Collections.Frozen;
 using ImageFacade.Backends;
+using ImageFacade.Rendering;
 using Sdcb.SimdCodecs.Abstractions;
 using SdcbImageFormat = Sdcb.SimdCodecs.Abstractions.ImageFormat;
 using SdcbImageMetadata = Sdcb.SimdCodecs.Abstractions.ImageMetadata;
@@ -159,18 +160,38 @@ public abstract class ImageBackendBase : DrawingBackendBase
         int width = frame.Width;
         int height = frame.Height;
         int stride = width * 4;
-        byte[] pixels = PixelBufferPool.Shared.Rent(checked(stride * height));
+        int length = checked(stride * height);
+
         try
         {
-            Span<byte> straight = pixels.AsSpan(0, stride * height);
-
-            // 门面查过 alpha 且确定全不透明时，把提示带下来，省掉对齐像素时的那次全图探测
-            if (!TryCopyPixels(frame, straight, stride, request.AssumeOpaque))
+            // 快路径：画布内部是预乘 Rgba32，全不透明时预乘值就等于直通值，可以直接把画布缓冲
+            // 交给编码器，省掉"整块 memcpy 到池缓冲"这一趟。有半透明像素时必须逐像素反预乘，非拷不可。
+            if (frame is RasterFrame raster
+                && raster.Canvas.Stride == stride
+                && request.AssumeOpaque != false
+                && (request.AssumeOpaque == true || raster.Canvas.IsFullyOpaque()))
             {
-                throw new ImageBackendException(Name, "导出像素失败，无法编码。");
+                EncodeWith(entry, raster.Canvas.Buffer.AsSpan(0, length), width, height, stride, in request, destination);
+                return;
             }
 
-            EncodeWith(entry, straight, width, height, stride, in request, destination);
+            byte[] pixels = PixelBufferPool.Shared.Rent(length);
+            try
+            {
+                Span<byte> straight = pixels.AsSpan(0, length);
+
+                // 门面查过 alpha 且确定全不透明时，把提示带下来，省掉对齐像素时的那次全图探测
+                if (!TryCopyPixels(frame, straight, stride, request.AssumeOpaque))
+                {
+                    throw new ImageBackendException(Name, "导出像素失败，无法编码。");
+                }
+
+                EncodeWith(entry, straight, width, height, stride, in request, destination);
+            }
+            finally
+            {
+                PixelBufferPool.Shared.Return(pixels);
+            }
         }
         catch (FeatureNotSupportedException)
         {
@@ -179,10 +200,6 @@ public abstract class ImageBackendBase : DrawingBackendBase
         catch (Exception ex) when (ex is InvalidOperationException or InvalidDataException or ArgumentException)
         {
             throw new ImageBackendException(Name, $"编码为 {request.Format} 失败。", ex);
-        }
-        finally
-        {
-            PixelBufferPool.Shared.Return(pixels);
         }
     }
 

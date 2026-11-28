@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <!-- 独立版本线：后端包各自发版，不跟随核心（见 README「版本与兼容」） -->
-    <Version>0.7.0</Version>
+    <Version>0.8.0</Version>
     <!-- SimdSkia 只有 net10.0 目标，本适配无法像 SkiaSharp 适配那样同时给 net8.0 -->
     <TargetFramework>net10.0</TargetFramework>
     <AssemblyName>ImageFacade.SimdSkia</AssemblyName>

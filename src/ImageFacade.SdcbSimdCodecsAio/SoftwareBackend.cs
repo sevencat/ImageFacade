@@ -1,5 +1,6 @@
 using System.Collections.Frozen;
 using ImageFacade.Backends;
+using ImageFacade.Rendering;
 using Sdcb.SimdCodecs;
 using Sdcb.SimdCodecs.Abstractions;
 using Sdcb.SimdCodecs.Jpeg;
@@ -113,28 +114,38 @@ public sealed class SoftwareBackend : DrawingBackendBase
         int width = frame.Width;
         int height = frame.Height;
         int stride = checked(width * 4);
-        byte[] buffer = PixelBufferPool.Shared.Rent(checked(stride * height));
+        int length = checked(stride * height);
+
         try
         {
-            Span<byte> straight = buffer.AsSpan(0, stride * height);
-
-            // 门面查过 alpha 且确定全不透明时，把提示带下来，省掉对齐像素时的那次全图探测
-            if (!TryCopyPixels(frame, straight, stride, request.AssumeOpaque))
+            // 快路径：画布内部是预乘 Rgba32，全不透明时预乘值就等于直通值，可以直接把画布缓冲
+            // 交给编码器，省掉"整块 memcpy 到池缓冲"这一趟。有半透明像素时必须逐像素反预乘，非拷不可。
+            if (frame is RasterFrame raster
+                && raster.Canvas.Stride == stride
+                && request.AssumeOpaque != false
+                && (request.AssumeOpaque == true || raster.Canvas.IsFullyOpaque()))
             {
-                throw new ImageBackendException(Name, "导出像素失败，无法编码。");
+                EncodeStraight(raster.Canvas.Buffer.AsSpan(0, length), width, height, stride, in request, destination);
+                return;
             }
 
-            ImageCodecs.Encode(
-                straight,
-                width,
-                height,
-                SdcbPixelFormat.Rgba32,
-                ToCodecFormat(request.Format),
-                destination,
-                stride,
-                CreateEncodeOptions(in request),
-                metadata: null,
-                CancellationToken.None);
+            byte[] buffer = PixelBufferPool.Shared.Rent(length);
+            try
+            {
+                Span<byte> straight = buffer.AsSpan(0, length);
+
+                // 门面查过 alpha 且确定全不透明时，把提示带下来，省掉对齐像素时的那次全图探测
+                if (!TryCopyPixels(frame, straight, stride, request.AssumeOpaque))
+                {
+                    throw new ImageBackendException(Name, "导出像素失败，无法编码。");
+                }
+
+                EncodeStraight(straight, width, height, stride, in request, destination);
+            }
+            finally
+            {
+                PixelBufferPool.Shared.Return(buffer);
+            }
         }
         catch (FeatureNotSupportedException)
         {
@@ -144,11 +155,30 @@ public sealed class SoftwareBackend : DrawingBackendBase
         {
             throw new ImageBackendException(Name, $"编码为 {request.Format} 失败。", ex);
         }
-        finally
-        {
-            PixelBufferPool.Shared.Return(buffer);
-        }
     }
+
+    /// <summary>
+    /// 直通 Rgba32 交给聚合门面编码：<paramref name="straight"/> 可能是画布缓冲本身（全不透明时的零拷贝），
+    /// 也可能是池里租出来的临时缓冲（半透明图反预乘之后）。
+    /// </summary>
+    private void EncodeStraight(
+        ReadOnlySpan<byte> straight,
+        int width,
+        int height,
+        int stride,
+        in EncodeRequest request,
+        Stream destination)
+        => ImageCodecs.Encode(
+            straight,
+            width,
+            height,
+            SdcbPixelFormat.Rgba32,
+            ToCodecFormat(request.Format),
+            destination,
+            stride,
+            CreateEncodeOptions(in request),
+            metadata: null,
+            CancellationToken.None);
 
     /// <summary>
     /// 有损格式把 <see cref="EncodeRequest.Quality"/> 带下去（门面已保证 1..100），其余格式用编码器默认参数。
